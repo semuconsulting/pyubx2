@@ -2840,6 +2840,49 @@ UBX_PAYLOADS_GET = {
             },
         ),
     },
+    "NAV-SBASX": {
+        "iTOW": U4,
+        "version": U1,
+        "mode": U1,
+        "usedProvider": U1,
+        "usedSvId": U1,
+        "usedService_bit": (
+            X1,
+            {
+                "ranging": U1,
+                "corrections": U1,
+                "integrity": U1,
+                "testmode": U1,
+                "bad": U1,
+            },
+        ),
+        "cntGeo": U1,
+        "statusFlags_bit": (
+            X1,
+            {
+                "integrityUsed": U2,
+            },
+        ),
+        "reserved0": U1,
+        "channel_grp": (  # repeating group * cntGeo
+            "cntGeo",
+            {
+                "geoProvider": U1,
+                "geoSvId": U1,
+                "service_bit": (
+                    X1,
+                    {
+                        "geoRanging": U1,
+                        "geoCorrections": U1,
+                        "geoIntegrity": U1,
+                        "geoTestmode": U1,
+                        "geoBad": U1,
+                    },
+                ),
+            },
+        ),
+        "reserved1": U1,
+    },
     "NAV-SIG": {
         "iTOW": U4,
         "version": U1,

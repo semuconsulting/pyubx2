@@ -406,6 +406,7 @@ UBX_MSGIDS = {
     b"\x01\x10": "NAV-RESETODO",
     b"\x01\x35": "NAV-SAT",
     b"\x01\x32": "NAV-SBAS",
+    b"\x01\x46": "NAV-SBASX",  # TODO
     b"\x01\x43": "NAV-SIG",
     b"\x01\x42": "NAV-SLAS",
     b"\x01\x06": "NAV-SOL",
@@ -539,6 +540,7 @@ UBX_MSGIDS = {
     b"\xf1\x04": "UBX-04",  # aka PUBX-TIME Time of Day and Clock Information
     b"\xf1\x05": "UBX-05",  # Lat/Long Position Data
     b"\xf1\x06": "UBX-06",  # Lat/Long Position Data
+    b"\xf1\x08": "UBX-08",  # Satellite status
     b"\xf1\x40": "UBX-40",  # Set NMEA message output rate
     b"\xf1\x41": "UBX-41",  # aka PUBX-CONFIG Set Protocols and Baudrate
     # ***************************************************************
