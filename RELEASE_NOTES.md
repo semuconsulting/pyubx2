@@ -1,5 +1,22 @@
 # pyubx2 Release Notes
 
+### RELEASE 1.4.2
+
+1. Add new configuration database keys and message definitions for X20P firmware HPG 2.12:
+
+   - "CFG_MSGOUT_PUBX_ID_SVSTATUS2_I2C": (0x209106f2,U1),
+   - "CFG_MSGOUT_PUBX_ID_SVSTATUS2_SPI": (0x209106f6,U1),
+   - "CFG_MSGOUT_PUBX_ID_SVSTATUS2_UART1": (0x209106f3,U1),
+   - "CFG_MSGOUT_PUBX_ID_SVSTATUS2_UART2": (0x209106f4,U1),
+   - "CFG_MSGOUT_PUBX_ID_SVSTATUS2_USB": (0x209106f5,U1),
+   - "CFG_MSGOUT_UBX_NAV_SBASX_I2C": (0x209106ed,U1),
+   - "CFG_MSGOUT_UBX_NAV_SBASX_SPI": (0x209106f1,U1),
+   - "CFG_MSGOUT_UBX_NAV_SBASX_UART1": (0x209106ee,U1),
+   - "CFG_MSGOUT_UBX_NAV_SBASX_UART2": (0x209106ef,U1),
+   - "CFG_MSGOUT_UBX_NAV_SBASX_USB": (0x209106f0,U1),
+
+1. Update minimum versions of pynmeagps and pyrtcm (incorporates some bug fixes).
+
 ### RELEASE 1.4.1
 
 1. Cater for alternative MON-RF payload definition e.g. F9R HPS 1.30 (20-byte repeating group rather than 24-byte). Fixes #216

@@ -90,6 +90,7 @@ class StreamTest(unittest.TestCase):
             "<UBX(NAV-EOE, iTOW=11:34:59)>",
             "<UBX(NAV-TIMENAVIC, iTOW=19:09:01, NavICTow=241759, fNavICTow=97081, NavICWno=1188, leapS=18, NavICTowValid=1, NavICWnoValid=1, leapSValid=1, tAcc=3337)>",
             "<UBX(NAV-TIMETRUSTED, version=1, refSys=0, trustedTimeValid=0, deltaTimeValid=0, reserved0=0, iTOW=19:19:31, iniWho=0, propWho=0, iniTow=0, propTow=0, iniTAcc=0, propTAcc=0, deltaS=0, deltaMs=0, reserved1=0)>",
+            "<UBX(NAV-SBASX, iTOW=08:11:51, version=0, mode=0, usedProvider=255, usedSvId=0, ranging=0, corrections=0, integrity=0, testmode=0, bad=0, cntGeo=0, integrityUsed=0, reserved0=0, reserved1=0)>",
         )
 
         i = 0
@@ -133,6 +134,7 @@ class StreamTest(unittest.TestCase):
             "<UBX(NAV-EOE, iTOW=11:34:59)>",
             "<UBX(NAV-TIMENAVIC, iTOW=19:09:01, NavICTow=241759, fNavICTow=97081, NavICWno=1188, leapS=18, valid=b'\\x07', NavICTowValid=1, NavICWnoValid=1, leapSValid=1, tAcc=3337)>",
             "<UBX(NAV-TIMETRUSTED, version=1, refSys=0, validFlags=b'\\x00', trustedTimeValid=0, deltaTimeValid=0, reserved0=0, iTOW=19:19:31, iniWho=0, propWho=0, iniTow=0, propTow=0, iniTAcc=0, propTAcc=0, deltaS=0, deltaMs=0, reserved1=0)>",
+            "<UBX(NAV-SBASX, iTOW=08:11:51, version=0, mode=0, usedProvider=255, usedSvId=0, usedService=b'\\x00', ranging=0, corrections=0, integrity=0, testmode=0, bad=0, cntGeo=0, statusFlags=b'\\x00', integrityUsed=0, reserved0=0, reserved1=0)>",
         )
 
         i = 0

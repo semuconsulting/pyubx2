@@ -156,6 +156,7 @@ UBX_PAYLOADS_POLL = {
     "NAV-RESETODO": {},
     "NAV-SAT": {},
     "NAV-SBAS": {},
+    "NAV-SBASX": {},
     "NAV-SIG": {},
     "NAV-SLAS": {},
     "NAV-SOL": {},
