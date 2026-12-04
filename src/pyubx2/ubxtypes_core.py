@@ -406,7 +406,7 @@ UBX_MSGIDS = {
     b"\x01\x10": "NAV-RESETODO",
     b"\x01\x35": "NAV-SAT",
     b"\x01\x32": "NAV-SBAS",
-    b"\x01\x46": "NAV-SBASX",  # TODO
+    b"\x01\x46": "NAV-SBASX",
     b"\x01\x43": "NAV-SIG",
     b"\x01\x42": "NAV-SLAS",
     b"\x01\x06": "NAV-SOL",
