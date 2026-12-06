@@ -21,10 +21,11 @@ Created on 2 Oct 2020
 :license: BSD 3-Clause
 """
 
+from io import BufferedWriter
 from logging import getLogger
 from socket import socket
 from types import FunctionType, NoneType
-from typing import Literal
+from typing import Any, Literal
 
 import pynmeagps.exceptions as nme
 import pyrtcm.exceptions as rte
@@ -259,10 +260,7 @@ class UBXReader:
         msgidi = int.from_bytes(clsid + msgid, "big")
         lenb = byten[2:4]
         leni = int.from_bytes(lenb, "little", signed=False)
-        byten = self._read_bytes(leni + 2)
-        plb = byten[0:leni]
-        cksum = byten[leni : leni + 2]
-        raw_data = hdr + clsid + msgid + lenb + plb + cksum
+        raw_data = hdr + byten + self._read_bytes(leni + 2)  # header + payload + cksum
         # only parse if we need to (filter passes UBX)
         parsed_data = None
         if self._protfilter & UBX_PROTOCOL and (
@@ -402,14 +400,27 @@ class UBXReader:
                 self._errorhandler(err)
 
     @property
-    def datastream(self) -> object:
+    def datastream(self) -> Any:
         """
-        Getter for stream.
+        Getter for stream, which may be buffered.
 
         :return: data stream
-        :rtype: object
+        :rtype: Any
         """
 
+        return self._stream
+
+    @property
+    def rawstream(self) -> Any:
+        """
+        Getter for raw stream.
+
+        :return: raw data stream
+        :rtype: Any
+        """
+
+        if hasattr(self._stream, "raw"):
+            return self._stream.raw
         return self._stream
 
     @staticmethod
@@ -451,11 +462,9 @@ class UBXReader:
             payload = message[6 : lenm - 2]
             leni = len(payload)
         ckm = message[lenm - 2 : lenm]
-        if payload is not None:
-            ckv = calc_checksum(clsid + msgid + lenb + payload)
-        else:
-            ckv = calc_checksum(clsid + msgid + lenb)
         if validate & VALCKSUM:
+            # only calculate checksum if it is actually going to be validated
+            ckv = calc_checksum(clsid + msgid + lenb + (payload or b""))
             if hdr != UBX_HDR:
                 raise UBXParseError(
                     (f"Invalid message header {hdr}" f" - should be {UBX_HDR}")

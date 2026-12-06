@@ -17,6 +17,7 @@ from typing import Literal
 
 from pyubx2.exceptions import UBXMessageError, UBXTypeError
 from pyubx2.ubxhelpers import (
+    ATTMETA,
     attsiz,
     bytes2val,
     calc_checksum,
@@ -52,6 +53,104 @@ from pyubx2.ubxtypes_get import UBX_PAYLOADS_GET
 from pyubx2.ubxtypes_poll import UBX_PAYLOADS_POLL
 from pyubx2.ubxtypes_set import UBX_PAYLOADS_SET
 from pyubx2.ubxvariants import VARIANTS
+
+# Cache of pre-computed bitfield layouts, keyed by id() of the (static, module-level)
+# bitfield definition dict. The dict itself is stored alongside to guarantee that
+# its id cannot be recycled while the cache entry exists.
+_BITPLANS = {}
+
+
+def _bitplan(bdict: dict) -> tuple:
+    """
+    Get (or build) the flattened layout of a bitfield definition:
+    a tuple of (key, size in bits, mask, scale, store) for each flag.
+
+    :param dict bdict: bitfield definition e.g. {"flagA": U1, "reserved0": U3, ...}
+    :return: tuple of (key, atts, mask, ares, store)
+    :rtype: tuple
+    """
+
+    ent = _BITPLANS.get(id(bdict))
+    if ent is None or ent[0] is not bdict:
+        plan = []
+        for key, keyt in bdict.items():
+            ares = 1
+            if isinstance(keyt, tuple):
+                ares = keyt[1]
+                keyt = keyt[0]
+            atts = attsiz(keyt)
+            plan.append((key, atts, (1 << atts) - 1, ares, key[0:8] != "reserved"))
+        ent = (bdict, tuple(plan))
+        _BITPLANS[id(bdict)] = ent
+    return ent[1]
+
+
+# Cache of pre-computed parsing plans for payload definition dicts, keyed as _BITPLANS.
+_ATTPLANS = {}
+_K_INT, _K_BIT, _K_OTHER, _K_FLT, _K_RAW = 0, 1, 2, 3, 4  # plan entry kinds
+_INTTYPES = ("U", "I", "E", "L")
+
+
+def _attplan(adict: dict) -> tuple:
+    """
+    Get (or build) the parsing plan for a payload (or repeating group) definition:
+    a tuple of (kind, name, definition, p1, p2, p3) for each attribute.
+
+    Fixed-size integer attributes (kind 0) and bitfields (kind 1) are decoded
+    inline when streaming. Anything else (strings, floats, arrays, high precision
+    pairs, nested groups, variable size) is kind 2 and is delegated to the
+    general-purpose methods, so behaviour (including errors) is unchanged.
+
+    :param dict adict: payload or group definition
+    :return: tuple of (kind, anam, adef, p1, p2, p3)
+    :rtype: tuple
+    """
+
+    ent = _ATTPLANS.get(id(adict))
+    if ent is None or ent[0] is not adict:
+        plan = []
+        for anam, adef in adict.items():
+            entry = (_K_OTHER, anam, adef, None, None, None)
+            try:
+                sfx4 = anam[-4:]
+                if sfx4 == BITFIELD:
+                    btyp, bdict = adef
+                    entry = (
+                        _K_BIT,
+                        anam,
+                        adef,
+                        ATTMETA[btyp][1],
+                        _bitplan(bdict),
+                        None,
+                    )
+                elif sfx4 != GROUP and anam[0:3] != "_HP":
+                    ares = 1
+                    atype = adef
+                    if isinstance(adef, tuple):
+                        atype, ares = adef
+                    atyp = atype[0:1]
+                    if atype not in (CH, PMPLEN):
+                        asiz = ATTMETA[atype][1]
+                        if atyp in _INTTYPES:
+                            entry = (_K_INT, anam, adef, asiz, atyp == "I", ares)
+                        elif atyp == "R":
+                            fmt = "<f" if asiz == 4 else "<d"
+                            entry = (
+                                _K_FLT,
+                                anam,
+                                adef,
+                                asiz,
+                                struct.Struct(fmt).unpack,
+                                ares,
+                            )
+                        elif atyp in ("X", "C") and ares == 1:
+                            entry = (_K_RAW, anam, adef, asiz, None, None)
+            except (KeyError, TypeError, ValueError):
+                entry = (_K_OTHER, anam, adef, None, None, None)
+            plan.append(entry)
+        ent = (adict, tuple(plan))
+        _ATTPLANS[id(adict)] = ent
+    return ent[1]
 
 
 class UBXMessage:
@@ -92,6 +191,7 @@ class UBXMessage:
         self._checksum = b""
         self._offset = 0
         self._index = []
+        self._sfx = ""  # cached group index suffix e.g. "_03" or "_03_01"
         self._parsebf = parsebitfield
 
         if msgmode not in (GET, SET, POLL):
@@ -131,8 +231,11 @@ class UBXMessage:
             else:
                 self._payload = kwargs.get("payload", b"")
                 pdict = self._get_dict(**kwargs)  # get appropriate payload dict
-                for anam, adef in pdict.items():  # process each attribute in dict
-                    self._set_attribute(anam, adef, **kwargs)
+                if "payload" in kwargs:  # streaming - fast path
+                    self._set_attributes_stream(pdict, kwargs)
+                else:
+                    for anam, adef in pdict.items():  # process each attribute in dict
+                        self._set_attribute(anam, adef, **kwargs)
             self._do_len_checksum()
 
         except (
@@ -141,6 +244,7 @@ class UBXMessage:
             TypeError,
             ValueError,
         ) as err:
+            anam = self.__dict__.get("_anam", anam)  # top-level attribute at fault
             raise UBXTypeError(
                 (
                     f"Incorrect type for attribute '{anam}' "
@@ -149,6 +253,7 @@ class UBXMessage:
                 )
             ) from err
         except (OverflowError,) as err:
+            anam = self.__dict__.get("_anam", anam)  # top-level attribute at fault
             raise UBXTypeError(
                 (
                     f"Overflow error for attribute '{anam}' "
@@ -156,6 +261,57 @@ class UBXMessage:
                     f"class {self.identity}"
                 )
             ) from err
+
+    def _set_attributes_stream(self, adict: dict, kwargs: dict):
+        """
+        Parse each attribute in a payload (or group) definition from the payload
+        bytes. Equivalent to calling _set_attribute() for each attribute, but
+        fixed-size integers and bitfields are decoded inline from a cached plan.
+
+        :param dict adict: payload or group definition
+        :param dict kwargs: payload keyword arguments (must include 'payload')
+        """
+
+        d = self.__dict__
+        payload = self._payload
+        sfx = self._sfx
+        parsebf = self._parsebf
+        anam = None
+        try:
+            for kind, anam, adef, p1, p2, p3 in _attplan(adict):
+                if kind == _K_INT:  # fixed size integer, optionally scaled
+                    off = d["_offset"]
+                    val = int.from_bytes(payload[off : off + p1], "little", signed=p2)
+                    d[anam + sfx] = val if p3 == 1 else round(val * p3, SCALROUND)
+                    d["_offset"] = off + p1
+                elif kind == _K_FLT:  # IEEE 754 float, optionally scaled
+                    off = d["_offset"]
+                    val = p2(payload[off : off + p1])[0]
+                    d[anam + sfx] = val if p3 == 1 else round(val * p3, SCALROUND)
+                    d["_offset"] = off + p1
+                elif kind == _K_RAW:  # raw bytes (types X, C)
+                    off = d["_offset"]
+                    d[anam + sfx] = payload[off : off + p1]
+                    d["_offset"] = off + p1
+                elif kind == _K_BIT and parsebf == 1:  # bitfield parsed as bits
+                    off = d["_offset"]
+                    bitfield = int.from_bytes(payload[off : off + p1], "little")
+                    shift = 0
+                    for key, atts, mask, ares, store in p2:
+                        if store:
+                            val = (bitfield >> shift) & mask
+                            d[key + sfx] = (
+                                val if ares == 1 else round(val * ares, SCALROUND)
+                            )
+                        shift += atts
+                    d["_offset"] = off + p1
+                else:
+                    self._set_attribute(anam, adef, **kwargs)
+        except Exception:
+            # record top-level attribute at fault for error reporting
+            # (outermost group wins as the exception propagates upward)
+            d["_anam"] = anam
+            raise
 
     def _set_attribute(self, anam: str, adef: str | tuple[str, dict], **kwargs):
         """
@@ -217,10 +373,24 @@ class UBXMessage:
             # incrementing the payload offset and index as we go
             for i in range(gsiz):
                 self._index[-1] = i + 1
-                for anam1, adef1 in gdict.items():
-                    self._set_attribute(anam1, adef1, **kwargs)
+                self._update_sfx()
+                if "payload" in kwargs:
+                    self._set_attributes_stream(gdict, kwargs)
+                else:
+                    for anam1, adef1 in gdict.items():
+                        self._set_attribute(anam1, adef1, **kwargs)
 
         self._index.pop()  # remove this (nested) group index
+        self._update_sfx()
+
+    def _update_sfx(self):
+        """
+        Refresh cached attribute name suffix from the current (nested)
+        group index, so it is built once per group iteration rather
+        than once per attribute.
+        """
+
+        self.__dict__["_sfx"] = "".join([f"_{i:02d}" for i in self._index if i > 0])
 
     def _set_attribute_single(
         self,
@@ -246,10 +416,8 @@ class UBXMessage:
             adef = adef[0]  # attribute definition
 
         # if attribute is part of a (nested) repeating group, suffix name with index
-        anami = anam
-        for i in self._index:  # one index for each nested level
-            if i > 0:
-                anami += f"_{i:02d}"
+        sfx = self._sfx
+        anami = anam + sfx if sfx else anam
 
         # determine attribute size (bytes)
         if adef == CH:  # variable length string
@@ -258,7 +426,7 @@ class UBXMessage:
             asiz = self.numBytesUserData
             adef = f"U{asiz:03}"
         else:
-            asiz = attsiz(adef)
+            asiz = ATTMETA[adef][1]
 
         # if payload keyword has been provided,
         # use the appropriate offset of the payload
@@ -281,12 +449,15 @@ class UBXMessage:
 
         if anami[0:3] == "_HP":  # high precision component of earlier attribute
             # add standard and high precision values in a single attribute
-            setattr(self, anami[3:], round(getattr(self, anami[3:]) + val, SCALROUND))
+            # setattr(self, anami[3:], round(getattr(self, anami[3:]) + val, SCALROUND))
+            self.__dict__[anami[3:]] = round(getattr(self, anami[3:]) + val, SCALROUND)
         else:
-            setattr(self, anami, val)
+            # setattr(self, anami, val)
+            self.__dict__[anami] = val
 
         if offset:
-            self._offset += asiz
+            # direct write avoids the (slow) immutability __setattr__ override
+            self.__dict__["_offset"] = self._offset + asiz
 
     def _set_attribute_bitfield(self, atyp: tuple[str, dict], **kwargs):
         """
@@ -298,7 +469,23 @@ class UBXMessage:
         # pylint: disable=no-member
 
         btyp, bdict = atyp  # type of bitfield, bitfield dictionary
-        bsiz = attsiz(btyp)  # size of bitfield in bytes
+        bsiz = ATTMETA[btyp][1]  # size of bitfield in bytes
+
+        if "payload" in kwargs:  # streaming: use pre-computed bitfield layout
+            bitfield = int.from_bytes(
+                self._payload[self._offset : self._offset + bsiz], "little"
+            )
+            d = self.__dict__
+            sfx = self._sfx
+            shift = 0
+            for key, atts, mask, ares, store in _bitplan(bdict):
+                if store:
+                    val = (bitfield >> shift) & mask
+                    d[key + sfx] = val if ares == 1 else round(val * ares, SCALROUND)
+                shift += atts
+            d["_offset"] = self._offset + bsiz
+            return
+
         bfoffset = 0
 
         # if payload keyword has been provided,
@@ -369,7 +556,8 @@ class UBXMessage:
             bitfield = bitfield | (val2 << bfoffset)
 
         if key[0:8] != "reserved":  # don't bother to set reserved bits
-            setattr(self, keyr, val)
+            # setattr(self, keyr, val)
+            self.__dict__[keyr] = val
         return (bitfield, bfoffset + atts)
 
     def _set_attribute_cfgval(self, offset: int, **kwargs):
@@ -402,7 +590,8 @@ class UBXMessage:
                 atts = attsiz(att)
                 valb = self._payload[offset + KEYLEN : offset + KEYLEN + atts]
                 val = bytes2val(valb, att)
-                setattr(self, keyname, val)
+                # setattr(self, keyname, val)
+                self.__dict__[keyname] = val
                 i = 0
                 offset += KEYLEN + atts
 

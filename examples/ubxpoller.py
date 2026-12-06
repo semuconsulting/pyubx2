@@ -33,7 +33,7 @@ from queue import Queue
 from sys import argv
 from threading import Event, Thread
 from time import sleep
-
+from io import BufferedReader
 from serial import Serial
 
 from pyubx2 import POLL, UBX_PAYLOADS_POLL, UBX_PROTOCOL, UBXMessage, UBXReader
@@ -64,7 +64,7 @@ def io_data(
             while not sendqueue.empty():
                 data = sendqueue.get(False)
                 if data is not None:
-                    ubr.datastream.write(data.serialize())
+                    ubr.rawstream.write(data.serialize())
                 sendqueue.task_done()
 
         except Exception as err:
@@ -98,7 +98,7 @@ def main(**kwargs):
     stop_event = Event()
 
     with Serial(port, baudrate, timeout=timeout) as stream:
-        ubxreader = UBXReader(stream, protfilter=UBX_PROTOCOL)
+        ubxreader = UBXReader(BufferedReader(stream), protfilter=UBX_PROTOCOL)
         stop_event.clear()
         io_thread = Thread(
             target=io_data,

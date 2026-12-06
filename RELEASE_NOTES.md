@@ -1,5 +1,10 @@
 # pyubx2 Release Notes
 
+### RELEASE 1.4.3
+
+1. Performance enhancements - approx 520% increase in transaction throughput.
+1. Add `ubxreader.rawstream` property to return the raw datastream from any buffered input datastream.
+
 ### RELEASE 1.4.2
 
 1. Add new configuration database keys and message definitions for X20P firmware HPG 2.12:

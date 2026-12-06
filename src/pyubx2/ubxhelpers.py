@@ -11,6 +11,7 @@ Created on 15 Dec 2020
 
 import struct
 from datetime import datetime, time, timedelta
+from itertools import accumulate
 from math import cos, pi, sin, trunc
 from typing import Any
 
@@ -72,6 +73,28 @@ def att2name(att: str) -> str:
     return att.split("_")[0]
 
 
+class _AttMeta(dict):
+    """
+    Memoised (type letter, size in bytes) for each attribute type string
+    e.g. 'U002' -> ('U', 2). Replaces repeated string slicing and int()
+    parsing in the parsing hot path. A malformed type string raises exactly
+    as before (and is not cached).
+    """
+
+    def __missing__(self, att: str) -> tuple:
+        siz = -1 if att == "CH" else int(att[1:4])
+        meta = (att[0:1], siz)
+        self[att] = meta
+        return meta
+
+
+ATTMETA = _AttMeta()
+
+
+_INTTYPES = ("U", "I", "E", "L")
+_RAWTYPES = ("X", "C")
+
+
 def attsiz(att: str) -> int:
     """
     Helper function to return attribute size in bytes.
@@ -82,9 +105,7 @@ def attsiz(att: str) -> int:
 
     """
 
-    if att == "CH":  # variable length
-        return -1
-    return int(att[1:4])
+    return ATTMETA[att][1]
 
 
 def atttyp(att: str) -> str:
@@ -113,20 +134,17 @@ def bytes2val(valb: bytes, att: str) -> Any:
     """
 
     if att == ubt.CH:  # single variable-length string (e.g. INF-NOTICE)
-        val = valb.decode("utf-8", "backslashreplace")
-    elif atttyp(att) in ("X", "C"):
-        val = valb
-    elif atttyp(att) in ("E", "I", "L", "U"):  # integer
-        val = int.from_bytes(valb, byteorder="little", signed=atttyp(att) == "I")
-    elif atttyp(att) == "R":  # floating point
-        val = struct.unpack("<f" if attsiz(att) == 4 else "<d", valb)[0]
-    elif atttyp(att) == "A":  # array of unsigned integers
-        val = []
-        for i in range(attsiz(att)):
-            val.append(valb[i])
-    else:
-        raise ube.UBXTypeError(f"Unknown attribute type {att}")
-    return val
+        return valb.decode("utf-8", "backslashreplace")
+    typ = att[0:1]
+    if typ in _INTTYPES:  # integer
+        return int.from_bytes(valb, byteorder="little", signed=typ == "I")
+    if typ in _RAWTYPES:
+        return valb
+    if typ == "R":  # floating point
+        return struct.unpack("<f" if ATTMETA[att][1] == 4 else "<d", valb)[0]
+    if typ == "A":  # array of unsigned integers
+        return [valb[i] for i in range(ATTMETA[att][1])]
+    raise ube.UBXTypeError(f"Unknown attribute type {att}")
 
 
 def calc_checksum(content: bytes) -> bytes:
@@ -139,16 +157,10 @@ def calc_checksum(content: bytes) -> bytes:
 
     """
 
-    check_a = 0
-    check_b = 0
-
-    for char in content:
-        check_a += char
-        check_a &= 0xFF
-        check_b += check_a
-        check_b &= 0xFF
-
-    return bytes((check_a, check_b))
+    # Fletcher-8 computed at C speed. check_b is the sum of the running
+    # check_a values; since reduction mod 256 distributes over addition,
+    # reducing once at the end is identical to reducing at every step.
+    return bytes((sum(content) & 0xFF, sum(accumulate(content)) & 0xFF))
 
 
 def cel2cart(elevation: float, azimuth: float) -> tuple:
