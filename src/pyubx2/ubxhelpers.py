@@ -46,6 +46,13 @@ SIW = 604800  # seconds in week = 3600*24*7
 _ESC = tuple(f"\\x{b:02x}" for b in range(256))  # map of escaped chars
 _UBX_CONFIG_DATABASE_INVERSE: dict = {}  # reverse dict of CFG database keys
 _UNDOC_CFGDBKEY_CACHE: dict = {}  # dict of undocumented CFG database keys
+_DOP_RATINGS = (
+    (1, "Ideal"),
+    (2, "Excellent"),
+    (5, "Good"),
+    (10, "Moderate"),
+    (20, "Fair"),
+)
 
 # create inverse dictionary of configuration database items
 # to speed up reverse lookups (100x faster)
@@ -244,29 +251,19 @@ def cfgname2key(name: str) -> tuple:
 
 def dop2str(dop: float) -> str:
     """
-    Convert Dilution of Precision float to descriptive string.
+    Convert Dilution of Precision value to a descriptive string.
 
-    :param float dop: dilution of precision as float
-    :return: dilution of precision as string
+    :param float dop: dilution of precision
+    :return: description, or "N/A" if dop is 0
     :rtype: str
-
     """
 
-    if dop == 0:
-        dops = "N/A"
-    elif dop <= 1:
-        dops = "Ideal"
-    elif dop <= 2:
-        dops = "Excellent"
-    elif dop <= 5:
-        dops = "Good"
-    elif dop <= 10:
-        dops = "Moderate"
-    elif dop <= 20:
-        dops = "Fair"
-    else:
-        dops = "Poor"
-    return dops
+    if not dop > 0:
+        return "N/A"
+    for limit, rating in _DOP_RATINGS:
+        if dop <= limit:
+            return rating
+    return "Poor"
 
 
 def escapeall(val: bytes) -> str:
@@ -364,28 +361,26 @@ def gpsfix2str(fix: int) -> str:
 
 def hextable(raw: bytes, cols: int = 8) -> str:
     """
-    Formats raw (binary) message in tabular hexadecimal format e.g.
+    Format binary data as a hex table, e.g.
 
-    000: 2447 4e47 5341 2c41 2c33 2c33 342c 3233 | b'$GNGSA,A,3,34,23' |
+    000: 2447 4e47 5341 2c41 2c33 2c33 342c 3233  | b'$GNGSA,A,3,34,23' |
 
     :param bytes raw: raw (binary) data
-    :param int cols: number of columns in hex table (8)
-    :return: table of hex data
+    :param int cols: number of 2-byte columns per row (default 8)
+    :return: table of hex data, one newline-terminated line per row
     :rtype: str
     """
 
-    hextbl = ""
-    colw = cols * 4
-    rawh = raw.hex()
-    for i in range(0, len(rawh), colw):
-        rawl = rawh[i : i + colw].ljust(colw, " ")
-        hextbl += f"{int(i/2):03}: "
-        for col in range(0, colw, 4):
-            hextbl += f"{rawl[col : col + 4]} "
-        bfh = str(bytes.fromhex(rawl))
-        hextbl += f" | {bfh:<67} |\n"
+    row_bytes = cols * 2
+    hex_width = cols * 5  # 4 hex digits + 1 space per column
+    lines = []
 
-    return hextbl
+    for offset in range(0, len(raw), row_bytes):
+        chunk = raw[offset : offset + row_bytes]
+        hexed = chunk.hex(" ", -2)  # negative groups from the left
+        lines.append(f"{offset:03}: {hexed:<{hex_width}} | {chunk} |\n")
+
+    return "".join(lines)
 
 
 def isvalid_checksum(message: bytes) -> bool:
