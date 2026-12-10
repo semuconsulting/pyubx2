@@ -63,10 +63,10 @@ from pyubx2.ubxtypes_core import (
     RTCM3_PROTOCOL,
     SET,
     SETPOLL,
-    U2,
     UBX_HDR,
     UBX_PROTOCOL,
     VALCKSUM,
+    U,
 )
 
 
@@ -137,6 +137,12 @@ class UBXReader:
             raise UBXStreamError(
                 f"Invalid stream mode {self._msgmode} - must be 0, 1, 2 or 3"
             )
+
+        # instantiate required protocol readers once at startup
+        if NMEA_PROTOCOL & self._protfilter:
+            self._nmeareader = NMEAReader(None)
+        if RTCM3_PROTOCOL & self._protfilter:
+            self._rtcmreader = RTCMReader(None)
 
     def __iter__(self):
         """Iterator."""
@@ -269,7 +275,7 @@ class UBXReader:
             not self._filtermsg or msgidi in self._msgfilter
         ):
             if self._parsing == PARSE_FULL:
-                parsed_data = UBXReader.parse(
+                parsed_data = self.parse(
                     raw_data,
                     validate=self._validate,
                     msgmode=self._msgmode,
@@ -303,7 +309,7 @@ class UBXReader:
             not self._filtermsg or msgids in self._msgfilter
         ):
             if self._parsing == PARSE_FULL:
-                parsed_data = NMEAReader.parse(
+                parsed_data = self._nmeareader.parse(
                     raw_data,
                     validate=self._validate,
                     msgmode=self._msgmode,
@@ -335,7 +341,7 @@ class UBXReader:
             not self._filtermsg or msgidi in self._msgfilter
         ):
             if self._parsing == PARSE_FULL:
-                parsed_data = RTCMReader.parse(
+                parsed_data = self._rtcmreader.parse(
                     raw_data,
                     validate=self._validate,
                     labelmsm=self._labelmsm,
@@ -460,11 +466,11 @@ class UBXReader:
                 raise UBXParseError(
                     (f"Invalid message header {hdr}" f" - should be {UBX_HDR}")
                 )
-            if leni != bytes2val(lenb, U2):
+            if leni != bytes2val(lenb, U, 2):
                 raise UBXParseError(
                     (
                         f"Invalid payload length {lenb}"
-                        f" - should be {val2bytes(leni, U2)}"
+                        f" - should be {val2bytes(leni, U, 2)}"
                     )
                 )
             if ckm != ckv:

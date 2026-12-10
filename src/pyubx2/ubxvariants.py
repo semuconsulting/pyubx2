@@ -14,7 +14,7 @@ Created on 20 May 2024
 
 from pyubx2.exceptions import UBXMessageError
 from pyubx2.ubxhelpers import bytes2val, val2bytes
-from pyubx2.ubxtypes_core import GET, POLL, SET, U1, UBX_MSGIDS
+from pyubx2.ubxtypes_core import GET, POLL, SET, UBX_MSGIDS, U
 from pyubx2.ubxtypes_get import UBX_PAYLOADS_GET
 from pyubx2.ubxtypes_poll import UBX_PAYLOADS_POLL
 from pyubx2.ubxtypes_set import UBX_PAYLOADS_SET
@@ -36,7 +36,6 @@ def get_cfgtp5_dict(**kwargs) -> dict:
         lp = len(kwargs["payload"])
     elif "tpIdx" in kwargs:
         lp = 1
-    print(f"DEBUG TP5 dict {kwargs} len payload {lp}")
     if lp == 1:
         return UBX_PAYLOADS_POLL["CFG-TP5-TPX"]
     return UBX_PAYLOADS_POLL["CFG-TP5"]  # pragma: no cover
@@ -56,7 +55,7 @@ def get_mga_dict(msg: bytes, mode: int, **kwargs) -> dict:
     """
 
     if "type" in kwargs:
-        typ = val2bytes(kwargs["type"], U1)
+        typ = val2bytes(kwargs["type"], U, 1)
     elif "payload" in kwargs:
         typ = kwargs["payload"][0:1]
     else:
@@ -108,7 +107,7 @@ def get_rxmpmp_dict(**kwargs) -> dict:
     """
 
     if "version" in kwargs:
-        ver = val2bytes(kwargs["version"], U1)
+        ver = val2bytes(kwargs["version"], U, 1)
     elif "payload" in kwargs:
         ver = kwargs["payload"][0:1]
     else:
@@ -133,7 +132,7 @@ def get_rxmrlm_dict(**kwargs) -> dict:
     """
 
     if "type" in kwargs:
-        typ = val2bytes(kwargs["type"], U1)
+        typ = val2bytes(kwargs["type"], U, 1)
     elif "payload" in kwargs:
         typ = kwargs["payload"][1:2]
     else:
@@ -206,7 +205,7 @@ def get_relposned_dict(**kwargs) -> dict:
     """
 
     if "version" in kwargs:
-        ver = val2bytes(kwargs["version"], U1)
+        ver = val2bytes(kwargs["version"], U, 1)
     elif "payload" in kwargs:
         ver = kwargs["payload"][0:1]
     else:
@@ -276,7 +275,7 @@ def get_secsig_dict(**kwargs) -> dict:
     """
 
     if "version" in kwargs:
-        ver = val2bytes(kwargs["version"], U1)
+        ver = val2bytes(kwargs["version"], U, 1)
     elif "payload" in kwargs:
         ver = kwargs["payload"][0:1]
     else:
@@ -300,7 +299,7 @@ def get_alpsrv_dict(**kwargs) -> dict:
     """
 
     if "type" in kwargs:
-        typ = val2bytes(kwargs["type"], U1)
+        typ = val2bytes(kwargs["type"], U, 1)
     elif "payload" in kwargs:
         typ = kwargs["payload"][1:2]
     else:
@@ -323,7 +322,7 @@ def get_daheading_dict(**kwargs) -> dict:
     """
 
     if "version" in kwargs:
-        ver = val2bytes(kwargs["version"], U1)
+        ver = val2bytes(kwargs["version"], U, 1)
     elif "payload" in kwargs:
         ver = kwargs["payload"][0:1]
     else:
@@ -346,7 +345,7 @@ def get_monrf_dict(**kwargs) -> dict:
     """
 
     if "payload" in kwargs:
-        nblocks = bytes2val(kwargs["payload"][1:2], U1)
+        nblocks = bytes2val(kwargs["payload"][1:2], U, 1)
         plen = len(kwargs["payload"])
     else:
         raise UBXMessageError(

@@ -12,12 +12,20 @@ Created on 26 Sep 2020
 
 # pylint: disable=invalid-name, too-many-instance-attributes
 
+# Note to contributors:
+# The `__setattr__` method is overridden in `UBXMessage` to
+# enforce immutability after instantiation. To avoid a performance
+# impact (particularly inside iterations), use `self.__dict__["x"] = y`
+# rather than `self.x = y` or `__setattr__(x) = y` when updating
+# instance attributes.
+
 import struct
 from typing import Literal
 
 from pyubx2.exceptions import UBXMessageError, UBXTypeError
 from pyubx2.ubxhelpers import (
     attsiz,
+    atttyp,
     bytes2val,
     calc_checksum,
     cfgkey2name,
@@ -32,26 +40,27 @@ from pyubx2.ubxhelpers import (
     val2bytes,
 )
 from pyubx2.ubxtypes_core import (
-    BITFIELD,
+    _BITFIELD,
+    _GROUP,
+    _PMPLEN,
+    _VARIABLE,
     CH,
     GET,
-    GROUP,
-    PMPLEN,
     POLL,
     SCALROUND,
     SET,
-    U1,
-    U2,
-    U4,
     UBX_CLASSES,
     UBX_HDR,
     UBX_MSGIDS,
-    VARIABLE,
+    U,
+    X,
 )
 from pyubx2.ubxtypes_get import UBX_PAYLOADS_GET
 from pyubx2.ubxtypes_poll import UBX_PAYLOADS_POLL
 from pyubx2.ubxtypes_set import UBX_PAYLOADS_SET
 from pyubx2.ubxvariants import VARIANTS
+
+_IMMUTABLE = False
 
 
 class UBXMessage:
@@ -84,7 +93,7 @@ class UBXMessage:
         :raises: UBXMessageError
         """
 
-        # object is mutable during initialisation only
+        # object is mutable during initialisation onl
         super().__setattr__("_immutable", False)
         self._mode = msgmode
         self._payload = b""
@@ -92,6 +101,7 @@ class UBXMessage:
         self._checksum = b""
         self._offset = 0
         self._index = []
+        self._sfx = ""  # cached group index suffix e.g. "_03" or "_03_01"
         self._parsebf = parsebitfield
 
         if msgmode not in (GET, SET, POLL):
@@ -123,13 +133,14 @@ class UBXMessage:
         :raises: UBXTypeError
         """
 
+        d = self.__dict__
         anam = None
 
         try:
             if len(kwargs) == 0:  # if no kwargs, assume null payload
-                self._payload = b""
+                d["_payload"] = b""
             else:
-                self._payload = kwargs.get("payload", b"")
+                d["_payload"] = kwargs.get("payload", b"")
                 pdict = self._get_dict(**kwargs)  # get appropriate payload dict
                 for anam, adef in pdict.items():  # process each attribute in dict
                     self._set_attribute(anam, adef, **kwargs)
@@ -157,30 +168,38 @@ class UBXMessage:
                 )
             ) from err
 
-    def _set_attribute(self, anam: str, adef: str | tuple[str, dict], **kwargs):
+    def _set_attribute(self, anam: str, adef: tuple, **kwargs):
         """
         Recursive routine to set individual or grouped payload attributes.
 
         :param str anam: attribute name
-        :param str | tuple[str, dict] adef: attribute definition
+        :param tuple adef: attribute definition
         :param kwargs: optional payload key/value pairs
         """
 
         anamsfx = anam[-4:]
-        if anamsfx == BITFIELD:  # 'X' type bitfield
-            sdef, _ = adef
+        if anamsfx == _BITFIELD:  # 'X' type bitfield
+            blen, bdict = adef  # blen, bdict
+            sdef = (X, blen)
             if self._parsebf in (1, 2):  # if we're parsing bitfields
                 if self._parsebf == 2:  # parse as bits and single attribute
                     self._set_attribute_single(anam[0:-4], sdef, offset=False, **kwargs)
-                self._set_attribute_bitfield(adef, **kwargs)
+                self._set_attribute_bitfield((sdef, bdict), **kwargs)
             else:  # parse as single attribute only
                 self._set_attribute_single(anam[0:-4], sdef, **kwargs)
-        elif anamsfx == GROUP:  # repeating group
+        elif anamsfx == _GROUP:  # repeating group
             self._set_attribute_group(adef, **kwargs)
         else:  # single attribute
             self._set_attribute_single(anam, adef, **kwargs)
 
-    def _set_attribute_group(self, adef: tuple[str | int, dict], **kwargs):
+    def _update_sfx(self):
+        """
+        Update nested group index.
+        """
+
+        self.__dict__["_sfx"] = "".join([f"_{i:02d}" for i in self._index if i > 0])
+
+    def _set_attribute_group(self, adef: tuple[tuple | int, dict], **kwargs):
         """
         Process (nested) group of attributes.
 
@@ -201,7 +220,7 @@ class UBXMessage:
             # derive or retrieve number of items in group
             if isinstance(anam, int):  # fixed number of repeats
                 gsiz = anam
-            elif anam == VARIABLE:  # number of repeats 'variable by size'
+            elif anam == _VARIABLE:  # number of repeats 'variable by size'
                 gsiz = self._calc_num_repeats(gdict, self._payload, self._offset, 0)
             else:  # number of repeats is defined in named attribute
                 gsiz = getattr(self, anam)
@@ -217,15 +236,17 @@ class UBXMessage:
             # incrementing the payload offset and index as we go
             for i in range(gsiz):
                 self._index[-1] = i + 1
+                self._update_sfx()
                 for anam1, adef1 in gdict.items():
                     self._set_attribute(anam1, adef1, **kwargs)
 
         self._index.pop()  # remove this (nested) group index
+        self._update_sfx()
 
     def _set_attribute_single(
         self,
         anam: str,
-        adef: str | tuple[str, float],
+        adef: tuple,
         offset: bool = True,
         **kwargs,
     ):
@@ -233,72 +254,71 @@ class UBXMessage:
         Set individual attribute value, applying scaling where appropriate.
 
         :param str anam: attribute keyword
-        :param str | tuple[str, float] adef: attribute definition
+        :param tuple adef: attribute definition
         :param bool offset: update payload offset Y/N (needed for parsebitfield=2)
         :param kwargs: optional payload key/value pairs
         """
         # pylint: disable=no-member
 
-        # if attribute is scaled
+        d = self.__dict__
         ares = 1
-        if isinstance(adef, tuple):
-            ares = adef[1]  # attribute resolution (i.e. scaling factor)
-            adef = adef[0]  # attribute definition
+        atyp = adef[0]  # attribute definition
+        asiz = adef[1]  # attribute size
+        if len(adef) == 3:  # if attribute is scaled
+            ares = adef[2]  # attribute resolution (i.e. scaling factor)
 
         # if attribute is part of a (nested) repeating group, suffix name with index
-        anami = anam
-        for i in self._index:  # one index for each nested level
-            if i > 0:
-                anami += f"_{i:02d}"
+        sfx = self._sfx
+        anami = anam + sfx if sfx else anam
 
         # determine attribute size (bytes)
-        if adef == CH:  # variable length string
+        if atyp == CH:  # variable length string
             asiz = len(self._payload)
-        elif adef == PMPLEN:  # variable length integer
+            atyp = CH
+        elif adef == _PMPLEN:  # variable length integer
             asiz = self.numBytesUserData
-            adef = f"U{asiz:03}"
-        else:
-            asiz = attsiz(adef)
+            atyp = U
 
         # if payload keyword has been provided,
         # use the appropriate offset of the payload
         if "payload" in kwargs:
             valb = self._payload[self._offset : self._offset + asiz]
             if ares == 1:
-                val = bytes2val(valb, adef)
+                val = bytes2val(valb, atyp, asiz)
             else:
-                val = round(bytes2val(valb, adef) * ares, SCALROUND)
+                val = round(bytes2val(valb, atyp, asiz) * ares, SCALROUND)
         else:
             # if individual keyword has been provided,
             # set to provided value, else set to
             # nominal value
-            val = kwargs.get(anami, nomval(adef))
+            val = kwargs.get(anami, nomval(atyp, asiz))
             if ares == 1:
-                valb = val2bytes(val, adef)
+                valb = val2bytes(val, atyp, asiz)
             else:
-                valb = val2bytes(int(val / ares), adef)
-            self._payload += valb
+                valb = val2bytes(int(val / ares), atyp, asiz)
+            d["_payload"] += valb
 
         if anami[0:3] == "_HP":  # high precision component of earlier attribute
             # add standard and high precision values in a single attribute
-            setattr(self, anami[3:], round(getattr(self, anami[3:]) + val, SCALROUND))
+            # setattr(self, anami[3:], round(getattr(self, anami[3:]) + val, SCALROUND))
+            d[anami[3:]] = round(getattr(self, anami[3:]) + val, SCALROUND)
         else:
-            setattr(self, anami, val)
+            # setattr(self, anami, val)
+            d[anami] = val
 
         if offset:
-            self._offset += asiz
+            d["_offset"] = self._offset + asiz
 
-    def _set_attribute_bitfield(self, atyp: tuple[str, dict], **kwargs):
+    def _set_attribute_bitfield(self, adef: tuple[tuple, dict], **kwargs):
         """
         Parse bitfield attribute (type 'X').
 
-        :param tuple[str,dict] atyp: attribute type e.g. ('X002': {...})
+        :param tuple[str,dict] adef: attribute definition e.g. ((X,2): {...})
         :param kwargs: optional payload key/value pairs
         """
         # pylint: disable=no-member
-
-        btyp, bdict = atyp  # type of bitfield, bitfield dictionary
-        bsiz = attsiz(btyp)  # size of bitfield in bytes
+        d = self.__dict__
+        (_, bsiz), bdict = adef  # type, size of bitfield, bitfield dictionary
         bfoffset = 0
 
         # if payload keyword has been provided,
@@ -318,16 +338,16 @@ class UBXMessage:
 
         # update payload
         if "payload" not in kwargs:
-            self._payload += bitfield.to_bytes(bsiz, "little")
+            d["_payload"] += bitfield.to_bytes(bsiz, "little")
 
-        self._offset += bsiz
+        d["_offset"] += bsiz
 
     def _set_attribute_bits(
         self,
         bitfield: int,
         bfoffset: int,
         key: str,
-        keyt: str | tuple[str, float],
+        keyt: tuple,
         **kwargs,
     ) -> tuple[int, int]:
         """
@@ -344,18 +364,15 @@ class UBXMessage:
         # pylint: disable=no-member
 
         # if attribute is part of a (nested) repeating group, suffix name with index
-        keyr = key
-        for i in self._index:  # one index for each nested level
-            if i > 0:
-                keyr += f"_{i:02d}"
+        d = self.__dict__
+        sfx = self._sfx
+        keyr = key + sfx if sfx else key
 
-        # if attribute is scaled
-        ares = 1
-        if isinstance(keyt, tuple):
-            ares = keyt[1]  # attribute resolution (i.e. scaling factor)
-            keyt = keyt[0]  # attribute definition
-
-        atts = attsiz(keyt)  # determine flag size in bits
+        atts = keyt[1]  # determine attribute size in bits
+        if len(keyt) == 3:  # if attribute is scaled
+            ares = keyt[2]
+        else:
+            ares = 1
 
         if "payload" in kwargs:
             val = (bitfield >> bfoffset) & ((1 << atts) - 1)
@@ -369,7 +386,7 @@ class UBXMessage:
             bitfield = bitfield | (val2 << bfoffset)
 
         if key[0:8] != "reserved":  # don't bother to set reserved bits
-            setattr(self, keyr, val)
+            d[keyr] = val
         return (bitfield, bfoffset + atts)
 
     def _set_attribute_cfgval(self, offset: int, **kwargs):
@@ -383,9 +400,10 @@ class UBXMessage:
 
         """
 
+        d = self.__dict__
         KEYLEN = 4
         if "payload" in kwargs:
-            self._payload = kwargs["payload"]
+            d["_payload"] = kwargs["payload"]
         else:
             raise UBXMessageError(
                 "CFG-VALGET message definitions must include payload keyword"
@@ -399,12 +417,13 @@ class UBXMessage:
                     self._payload[offset : offset + KEYLEN], "little", signed=False
                 )
                 keyname, att = cfgkey2name(key)
-                atts = attsiz(att)
-                valb = self._payload[offset + KEYLEN : offset + KEYLEN + atts]
-                val = bytes2val(valb, att)
-                setattr(self, keyname, val)
+                typ = atttyp(att)
+                siz = attsiz(att)
+                valb = self._payload[offset + KEYLEN : offset + KEYLEN + siz]
+                val = bytes2val(valb, typ, siz)
+                d[keyname] = val
                 i = 0
-                offset += KEYLEN + atts
+                offset += KEYLEN + siz
 
             else:
                 i += 1
@@ -414,8 +433,9 @@ class UBXMessage:
         Calculate and format payload length and checksum as bytes.
         """
 
-        self._length = val2bytes(len(self._payload), U2)
-        self._checksum = calc_checksum(
+        d = self.__dict__
+        d["_length"] = val2bytes(len(self._payload), U, 2)
+        d["_checksum"] = calc_checksum(
             self._ubxClass + self._ubxID + self._length + self._payload
         )
 
@@ -477,10 +497,11 @@ class UBXMessage:
 
         lenpayload = len(payload) - offset - offsetend
         lengroup = 0
-        for _, val in attd.items():
-            if isinstance(val, tuple):
-                val, _ = val
-            lengroup += attsiz(val)
+        for anam, adef in attd.items():
+            if anam[-4:] == _BITFIELD:
+                lengroup += adef[0]
+            else:
+                lengroup += adef[1]
         return int(lenpayload / lengroup)
 
     def __str__(self) -> str:
@@ -489,56 +510,45 @@ class UBXMessage:
 
         :return: human readable representation
         :rtype: str
-
         """
-
-        clsid = None
-        msgid = None
 
         umsg_name = self.identity
         if self._payload == b"":
             return f"<UBX({umsg_name})>"
-        if self.identity[-7:] == "NOMINAL":
+        if umsg_name[-7:] == "NOMINAL":
             return f"<UBX({umsg_name}, payload={escapeall(self._payload)})>"
 
-        stg = f"<UBX({umsg_name}, "
-        for i, att in enumerate(self.__dict__):
-            if att[0] != "_":  # only show public attributes
-                val = self.__dict__[att]
-                # escape all byte chars
-                if (
-                    isinstance(val, bytes)
-                    and att not in ("datumName",)
-                    and self.identity != "MON-VER"
-                ):
-                    val = escapeall(val)
-                if att[0:6] == "gnssId":  # attribute is a GNSS ID
-                    val = gnss2str(val)  # get string representation e.g. 'GPS'
-                if att[0:5] == "sigId":  # attribute is a Signal ID
-                    idx = att.split("_", 1)  # check for group index
-                    idxs = f"_{idx[1]}" if len(idx) > 1 else ""
-                    if hasattr(self, f"gnssId{idxs}"):
-                        # get string representation e.g. 'L1_C/A'
-                        val = sigid2str(getattr(self, f"gnssId{idxs}"), val)
-                if att == "iTOW":  # attribute is a GPS Time of Week
-                    val = itow2utc(val)  # show time in UTC format
-                # if it's an ACK, we show what it's acknowledging in plain text
-                # if it's a CFG-MSG, we show what message class/id it refers to in plain text
-                if self._ubxClass == b"\x05" or (
-                    self._ubxClass == b"\x06" and self._ubxID == b"\x01"
-                ):
-                    if att in ["clsID", "msgClass"]:
-                        clsid = val2bytes(val, U1)
-                        val = UBX_CLASSES.get(clsid, clsid)
-                    if att == "msgID" and clsid:
-                        msgid = val2bytes(val, U1)
-                        val = UBX_MSGIDS.get(clsid + msgid, clsid + msgid)
-                stg += att + "=" + str(val)
-                if i < len(self.__dict__) - 1:
-                    stg += ", "
-        stg += ")>"
-
-        return stg
+        d = self.__dict__
+        monver = umsg_name == "MON-VER"
+        cls = self._ubxClass
+        ackish = cls == b"\x05" or (cls == b"\x06" and self._ubxID == b"\x01")
+        clsid = None
+        parts = []
+        append = parts.append
+        for att, val in d.items():
+            if att[0] == "_":  # only public attributes
+                continue
+            if isinstance(val, bytes) and att != "datumName" and not monver:
+                val = escapeall(val)
+            if att[0:6] == "gnssId":
+                val = gnss2str(val)
+            elif att[0:5] == "sigId":
+                idx = att.split("_", 1)
+                idxs = f"_{idx[1]}" if len(idx) > 1 else ""
+                gk = f"gnssId{idxs}"
+                if gk in d:
+                    val = sigid2str(d[gk], val)
+            elif att == "iTOW":
+                val = itow2utc(val)
+            if ackish:
+                if att in ("clsID", "msgClass"):
+                    clsid = val2bytes(val, U, 1)
+                    val = UBX_CLASSES.get(clsid, clsid)
+                if att == "msgID" and clsid:
+                    msgid = val2bytes(val, U, 1)
+                    val = UBX_MSGIDS.get(clsid + msgid, clsid + msgid)
+            append(f"{att}={val}")
+        return f"<UBX({umsg_name}, " + ", ".join(parts) + ")>"
 
     def __repr__(self) -> str:
         """
@@ -560,8 +570,8 @@ class UBXMessage:
         Override setattr to make object immutable after instantiation.
 
         :param str name: attribute name
-        :param object value: attribute value
-        :raises: UBXMessageError
+                :param object value: attribute value
+            :raises: UBXMessageError
 
         """
 
@@ -658,7 +668,7 @@ class UBXMessage:
 
         """
 
-        return bytes2val(self._length, U2)
+        return bytes2val(self._length, U, 2)
 
     @property
     def payload(self) -> bytes:
@@ -710,9 +720,9 @@ class UBXMessage:
                 f"Number of configuration tuples {num} exceeds maximum of 64"
             )
 
-        version = val2bytes(0 if transaction == 0 else 1, U1)
-        layersb = val2bytes(layers, U1)
-        transactionb = val2bytes(transaction, U1)
+        version = val2bytes(0 if transaction == 0 else 1, U, 1)
+        layersb = val2bytes(layers, U, 1)
+        transactionb = val2bytes(transaction, U, 1)
         payload = version + layersb + transactionb + b"\x00"
         lis = b""
 
@@ -724,8 +734,8 @@ class UBXMessage:
             else:
                 kid = key
                 key, att = cfgkey2name(key)  # lookup attribute type
-            keyb = val2bytes(kid, U4)
-            valb = val2bytes(val, att)
+            keyb = val2bytes(kid, U, 4)
+            valb = val2bytes(val, atttyp(att), attsiz(att))
             lis = lis + keyb + valb
 
         return UBXMessage("CFG", "CFG-VALSET", SET, payload=payload + lis)
@@ -756,16 +766,16 @@ class UBXMessage:
                 f"Number of configuration keys {num} exceeds maximum of 64"
             )
 
-        version = val2bytes(0 if transaction == 0 else 1, U1)
-        layersb = val2bytes(layers, U1)
-        transactionb = val2bytes(transaction, U1)
+        version = val2bytes(0 if transaction == 0 else 1, U, 1)
+        layersb = val2bytes(layers, U, 1)
+        transactionb = val2bytes(transaction, U, 1)
         payload = version + layersb + transactionb + b"\x00"
         lis = b""
 
         for key in keys:
             if isinstance(key, str):  # if keyname as a string
                 key, _ = cfgname2key(key)  # lookup keyID
-            keyb = val2bytes(key, U4)
+            keyb = val2bytes(key, U, 4)
             lis = lis + keyb
 
         return UBXMessage("CFG", "CFG-VALDEL", SET, payload=payload + lis)
@@ -796,16 +806,16 @@ class UBXMessage:
                 f"Number of configuration keys {num} exceeds maximum of 64"
             )
 
-        version = val2bytes(0, U1)
-        layerb = val2bytes(layer, U1)
-        positionb = val2bytes(position, U2)
+        version = val2bytes(0, U, 1)
+        layerb = val2bytes(layer, U, 1)
+        positionb = val2bytes(position, U, 2)
         payload = version + layerb + positionb
         lis = b""
 
         for key in keys:
             if isinstance(key, str):  # if keyname as a string
                 key, _ = cfgname2key(key)  # lookup keyID
-            keyb = val2bytes(key, U4)
+            keyb = val2bytes(key, U, 4)
             lis = lis + keyb
 
         return UBXMessage("CFG", "CFG-VALGET", POLL, payload=payload + lis)

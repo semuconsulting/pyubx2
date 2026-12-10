@@ -96,71 +96,52 @@ SCALROUND = 12  # number of dp to round scaled attributes to
 # **************************************************
 # THESE ARE THE UBX PROTOCOL PAYLOAD ATTRIBUTE TYPES
 # **************************************************
-A250 = "A250"  # Array of 250 bytes, parsed as U1[250]
-A256 = "A256"  # Array of 256 bytes, parsed as U1[256]
-C2 = "C002"  # ASCII / ISO 8859.1 Encoding 2 bytes
-C6 = "C006"  # ASCII / ISO 8859.1 Encoding 6 bytes
-C10 = "C010"  # ASCII / ISO 8859.1 Encoding 10 bytes
-C30 = "C030"  # ASCII / ISO 8859.1 Encoding 30 bytes
-C32 = "C032"  # ASCII / ISO 8859.1 Encoding 32 bytes
+A = "A"  # integer list
+C = "C"  # character
+E = "E"  # enumeration
+I = "I"  # signed integer
+L = "L"  # pylint: disable=invalid-name
+R = "R"  # float
+X = "X"  # hexadecimal
+U = "U"  # unsigned integer
 CH = "CH"  # ASCII / ISO 8859.1 Encoding Variable Length
+
+# type indicators used in UBX_CONFIG_DATABASE:
+# (NB: some of these are used by PyGPSClient)
 E1 = "E001"  # Unsigned Int Enumeration 1 byte
 E2 = "E002"  # Unsigned Int Enumeration 2 bytes
-E4 = "E004"  # Unsigned Int Enumeration 4 bytes
 I1 = "I001"  # Signed Int 2's complement 1 byte
 I2 = "I002"  # Signed Int 2's complement 2 bytes
 I4 = "I004"  # Signed Int 2's complement 4 bytes
-I8 = "I008"  # Signed Int 2's complement 8 bytes
-L = "L001"  # Boolean stored as U01
+L1 = "L001"  # Boolean stored as U01
+R4 = "R004"  # Float (IEEE 754) Single Precision 4 bytes
+R8 = "R008"  # Float (IEEE 754) Double Precision 8 bytes
 U1 = "U001"  # Unsigned Int 1 byte
 U2 = "U002"  # Unsigned Int 2 bytes
-U3 = "U003"  # Unsigned Int 3 bytes
 U4 = "U004"  # Unsigned Int 4 bytes
-U5 = "U005"  # Unsigned Int 5 bytes
-U6 = "U006"  # Unsigned Int 6 bytes
-U7 = "U007"  # Unsigned Int 7 bytes
 U8 = "U008"  # Unsigned Int 8 bytes
-U9 = "U009"  # Unsigned Int 9 bytes
-U10 = "U010"  # Unsigned Int 10 bytes
-U11 = "U011"  # Unsigned Int 11 bytes
-U12 = "U012"  # Unsigned Int 12 bytes
-U14 = "U014"  # Unsigned Int 14 bytes
-U15 = "U015"  # Unsigned Int 15 bytes
-U16 = "U016"  # Unsigned Int 16 bytes
-U20 = "U020"  # Unsigned Int 20 bytes
-U22 = "U022"  # Unsigned Int 22 bytes
-U23 = "U023"  # Unsigned Int 23 bytes
-U24 = "U024"  # Unsigned Int 24 bytes
-U27 = "U027"  # Unsigned Int 27 bytes
-U32 = "U032"  # Unsigned Int 32 bytes
-U40 = "U040"  # Unsigned Int 40 bytes
-U64 = "U064"  # Unsigned Int 64 bytes
-U67 = "U067"  # Unsigned Int 67 bytes
-U90 = "U090"  # Unsigned Int 90 bytes
-U462 = "U462"  # Unsigned Int 462 bytes
 X1 = "X001"  # Bitfield 1 byte
 X2 = "X002"  # Bitfield 2 bytes
 X4 = "X004"  # Bitfield 4 bytes
 X6 = "X006"  # Bitfield 6 bytes
 X8 = "X008"  # Bitfield 8 bytes
 X24 = "X024"  # Bitfield 24 bytes
-R4 = "R004"  # Float (IEEE 754) Single Precision 4 bytes
-R8 = "R008"  # Float (IEEE 754) Double Precision 8 bytes
 
-BITFIELD = "_bit"
-GROUP = "_grp"
-VARIABLE = "None"
-PMPLEN = "UPMP"
+_INT = (E, I, L, U)
+_BITFIELD = "_bit"
+_GROUP = "_grp"
+_VARIABLE = "None"
+_PMPLEN = "UPMP"
 
-ATTTYPE = {
-    "A": type([0, 1]),
-    "C": (type(b"0"), type("0")),
-    "E": type(0),
-    "I": type(0),
-    "L": type(0),
-    "R": (type(0), type(0.1)),
-    "U": type(0),
-    "X": (type(b"0"), type(bytearray(b"0"))),
+_ATTTYPE = {
+    A: type([0, 1]),
+    C: (type(b"0"), type("0")),
+    E: type(0),
+    I: type(0),
+    L: type(0),
+    R: (type(0), type(0.1)),
+    U: type(0),
+    X: (type(b"0"), type(bytearray(b"0"))),
 }
 """Permissible attribute types"""
 
