@@ -171,19 +171,19 @@ class ExceptionTest(unittest.TestCase):
             )
 
     def testFill_INVALIDATTR(self):  # test invalid attribute type with provided values
-        EXPECTED_ERROR = "Unknown attribute type Z2"
+        EXPECTED_ERROR = "Unknown attribute type Z"
         with self.assertRaisesRegex(UBXTypeError, EXPECTED_ERROR):
             UBXMessage("FOO", "FOO-BAR", GET, spam=45, eggs="xx")
 
     def testFill_INVALIDATTR2(
         self,
     ):  # test invalid attribute type with defaulted values
-        EXPECTED_ERROR = "Unknown attribute type Z2"
+        EXPECTED_ERROR = "Unknown attribute type Z"
         with self.assertRaisesRegex(UBXTypeError, EXPECTED_ERROR):
             UBXMessage("FOO", "FOO-BAR", GET, eggs=45)
 
     def testParse_INVALIDATTR(self):  # test for invalid message header in bytes
-        EXPECTED_ERROR = "Unknown attribute type Z2"
+        EXPECTED_ERROR = "Unknown attribute type Z"
         with self.assertRaisesRegex(UBXTypeError, EXPECTED_ERROR):
             UBXReader.parse(self.bad_msg)
 
@@ -347,14 +347,14 @@ class ExceptionTest(unittest.TestCase):
             UBXReader(None, validate=VALCKSUM, msgmode=4)
 
     def testVal2Bytes(self):  # test invalid attribute type
-        EXPECTED_ERROR = "Unknown attribute type Z001"
+        EXPECTED_ERROR = "Unknown attribute type Z"
         with self.assertRaisesRegex(UBXTypeError, EXPECTED_ERROR):
-            val2bytes(1, "Z001")
+            val2bytes(1, "Z", 1)
 
     def testBytes2Val(self):  # test invalid attribute type
-        EXPECTED_ERROR = "Unknown attribute type Z001"
+        EXPECTED_ERROR = "Unknown attribute type Z"
         with self.assertRaisesRegex(UBXTypeError, EXPECTED_ERROR):
-            bytes2val(b"\x01", "Z001")
+            bytes2val(b"\x01", "Z", 1)
 
     def testWRONGMSGMODE(self):  # test parse of SET message with GET msgmode
         EXPECTED_ERROR = "Unknown message type b'\\x06\\x8a', mode GET. Check 'msgmode' setting is appropriate for data stream"

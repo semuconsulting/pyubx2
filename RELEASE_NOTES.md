@@ -1,5 +1,13 @@
 # pyubx2 Release Notes
 
+### RELEASE 1.4.3
+
+1. Various internal performance enhancements without major refactoring - approx 67% improvement in stream parse throughput.
+   
+   **Note:** No change in API but internal format of UBX payload definition dictionaries amended; type and size is now tuple `(U, 24)` rather than sliced string `"U024"`. **This may impact any script that references the old internal `ubxtypes_core.py` type constants**.
+1. Add reverse dict for faster `UBX_CONFIG_DATABASE` integer key lookups (100x faster).
+1. Improved validation in `val2signmag` and `val2twoscomp` helper methods.
+
 ### RELEASE 1.4.2
 
 1. Add new configuration database keys and message definitions for X20P firmware HPG 2.12:
