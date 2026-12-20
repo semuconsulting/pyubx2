@@ -16,31 +16,31 @@ Information sourced from public domain u-blox Interface Specifications © 2013-2
 :author: semuadmin (Steve Smith)
 """
 
-from pyubx2.ubxtypes_core import U1, U2, U4, VARIABLE
+from pyubx2.ubxtypes_core import _VARIABLE, U
 
 UBX_PAYLOADS_POLL = {
     # AID messages are deprecated in favour of MGA messages in >=Gen8
     "AID-ALM": {
         "svid_grp": (
-            VARIABLE,
+            _VARIABLE,
             {
-                "svid": U1,
+                "svid": (U, 1),
             },
         ),
     },
     "AID-AOP": {
         "svid_grp": (
-            VARIABLE,
+            _VARIABLE,
             {
-                "svid": U1,
+                "svid": (U, 1),
             },
         ),
     },
     "AID-EPH": {
         "svid_grp": (
-            VARIABLE,
+            _VARIABLE,
             {
-                "svid": U1,
+                "svid": (U, 1),
             },
         ),
     },
@@ -67,10 +67,10 @@ UBX_PAYLOADS_POLL = {
     "CFG-GEOFENCE": {},
     "CFG-GNSS": {},
     "CFG-HNR": {},
-    "CFG-INF": {"protocolID": U1},
+    "CFG-INF": {"protocolID": (U, 1)},
     "CFG-ITFM": {},
     "CFG-LOGFILTER": {},
-    "CFG-MSG": {"msgClass": U1, "msgID": U1},
+    "CFG-MSG": {"msgClass": (U, 1), "msgID": (U, 1)},
     "CFG-NAV5": {},
     "CFG-NAVX5": {},
     "CFG-NMEA": {},
@@ -79,7 +79,7 @@ UBX_PAYLOADS_POLL = {
     "CFG-PM2": {},
     "CFG-PM": {},
     "CFG-PMS": {},
-    "CFG-PRT": {"portID": U1},
+    "CFG-PRT": {"portID": (U, 1)},
     "CFG-PWR": {},
     "CFG-RATE": {},
     "CFG-RINV": {},
@@ -94,14 +94,14 @@ UBX_PAYLOADS_POLL = {
     "CFG-TMODE3": {},
     "CFG-TP": {},
     "CFG-TP5": {},  # used if no payload keyword specified
-    "CFG-TP5-TPX": {"tpIdx": U1},  # used with payload keyword
+    "CFG-TP5-TPX": {"tpIdx": (U, 1)},  # used with payload keyword
     "CFG-TXSLOT": {},
     "CFG-USB": {},
     "CFG-VALGET": {
-        "version": U1,
-        "layer": U1,
-        "position": U2,
-        "key_grp": (VARIABLE, {"keys": U4}),  # repeating group
+        "version": (U, 1),
+        "layer": (U, 1),
+        "position": (U, 2),
+        "key_grp": (_VARIABLE, {"keys": (U, 4)}),  # repeating group
     },
     # *************************************************
     "ESF-ALG": {},

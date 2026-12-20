@@ -26,7 +26,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Intended Audience :: End Users/Desktop",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -37,7 +36,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: GIS",
 ]
 
-dependencies = ["pynmeagps >= 1.2.0", "pyrtcm >= 1.2.2"]
+dependencies = ["pynmeagps >= 1.2.1", "pyrtcm >= 1.2.4"]
 
 [project.urls]
 homepage = "https://github.com/semuconsulting/pyubx2"
