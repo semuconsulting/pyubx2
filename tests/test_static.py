@@ -12,9 +12,10 @@ Created on 3 Oct 2020
 
 import os
 import unittest
+import re
 from datetime import datetime
 
-import pyubx2.ubxtypes_core as ubt
+from pyubx2.ubxtypes_core import U,I,E,L,C,X,R, A, E1, U4, U1, UBX_PROTOCOL, RTCM3_PROTOCOL, NMEA_PROTOCOL
 from pyubx2 import POLL, SET, UBX_CLASSES, UBXMessage, UBXReader
 from pyubx2.ubxhelpers import (
     attsiz,
@@ -92,14 +93,14 @@ class StaticTest(unittest.TestCase):
 
     def testVal2Bytes(self):  # test conversion of value to bytes
         INPUTS = [
-            (2345, ubt.U2),
-            (2345, ubt.E2),
-            (1, ubt.L),
-            (-2346789, ubt.I4),
-            (b"\x44\x55", ubt.X2),
-            (23.12345678, ubt.R4),
-            (-23.12345678912345, ubt.R8),
-            ([1, 2, 3, 4, 5], "A005"),
+            (2345, U,2),
+            (2345, E,2),
+            (1, L,1),
+            (-2346789, I,4),
+            (b"\x44\x55", X,2),
+            (23.12345678, R,4),
+            (-23.12345678912345, R,8),
+            ([1, 2, 3, 4, 5], A, 5),
         ]
         EXPECTED_RESULTS = [
             b"\x29\x09",
@@ -112,20 +113,20 @@ class StaticTest(unittest.TestCase):
             b"\x01\x02\x03\x04\x05",
         ]
         for i, inp in enumerate(INPUTS):
-            (val, att) = inp
-            res = val2bytes(val, att)
+            (val,typ, siz) = inp
+            res = val2bytes(val, typ, siz)
             self.assertEqual(res, EXPECTED_RESULTS[i])
 
     def testBytes2Val(self):  # test conversion of bytes to value
         INPUTS = [
-            (b"\x29\x09", ubt.U2),
-            (b"\x29\x09", ubt.E2),
-            (b"\x01", ubt.L),
-            (b"\xdb\x30\xdc\xff", ubt.I4),
-            (b"\x44\x55", ubt.X2),
-            (b"\xd7\xfc\xb8\x41", ubt.R4),
-            (b"\x1f\xc1\x37\xdd\x9a\x1f\x37\xc0", ubt.R8),
-            (b"\x01\x02\x03\x04\x05", "A005"),
+            (b"\x29\x09", U,2),
+            (b"\x29\x09", E,2),
+            (b"\x01", L,1),
+            (b"\xdb\x30\xdc\xff", I,4),
+            (b"\x44\x55", X,2),
+            (b"\xd7\xfc\xb8\x41", R,4),
+            (b"\x1f\xc1\x37\xdd\x9a\x1f\x37\xc0", R,8),
+            (b"\x01\x02\x03\x04\x05", A, 5),
         ]
         EXPECTED_RESULTS = [
             2345,
@@ -138,11 +139,11 @@ class StaticTest(unittest.TestCase):
             [1, 2, 3, 4, 5],
         ]
         for i, inp in enumerate(INPUTS):
-            (valb, att) = inp
-            res = bytes2val(valb, att)
-            if att == ubt.R4:
+            (valb, typ, siz) = inp
+            res = bytes2val(valb, typ, siz)
+            if typ == R and siz == 4:
                 self.assertAlmostEqual(res, EXPECTED_RESULTS[i], 6)
-            elif att == ubt.R8:
+            elif typ == R and siz == 8:
                 self.assertAlmostEqual(res, EXPECTED_RESULTS[i], 14)
             else:
                 self.assertEqual(res, EXPECTED_RESULTS[i])
@@ -258,15 +259,15 @@ class StaticTest(unittest.TestCase):
     def testcfgname2key(self):
         (key, typ) = cfgname2key("CFG_NMEA_PROTVER")
         self.assertEqual(key, 0x20930001)
-        self.assertEqual(typ, ubt.E1)
+        self.assertEqual(typ, E1)
         (key, typ) = cfgname2key("CFG_UART1_BAUDRATE")
         self.assertEqual(key, 0x40520001)
-        self.assertEqual(typ, ubt.U4)
+        self.assertEqual(typ, U4)
 
     def testcfgkey2type(self):
         (key, typ) = cfgkey2name(0x20510001)
         self.assertEqual(key, "CFG_I2C_ADDRESS")
-        self.assertEqual(typ, ubt.U1)
+        self.assertEqual(typ, U1)
 
     def testgetbits(self):
         INPUTS = [
@@ -294,18 +295,18 @@ class StaticTest(unittest.TestCase):
 
     def testprotocol(self):  # test protocol() method
         res = protocol(b"\xb5b\x06\x01\x02\x00\xf0\x05\xfe\x16")
-        self.assertEqual(res, ubt.UBX_PROTOCOL)
+        self.assertEqual(res, UBX_PROTOCOL)
         res = protocol(b"$GNGLL,5327.04319,S,00214.41396,E,223232.00,A,A*68\r\n")
-        self.assertEqual(res, ubt.NMEA_PROTOCOL)
+        self.assertEqual(res, NMEA_PROTOCOL)
         res = protocol(b"$PGRMM,WGS84*26\r\n")
-        self.assertEqual(res, ubt.NMEA_PROTOCOL)
+        self.assertEqual(res, NMEA_PROTOCOL)
         res = protocol(b"\xd3\x00\x04L\xe0\x00\x80\xed\xed\xd6")
-        self.assertEqual(res, ubt.RTCM3_PROTOCOL)
+        self.assertEqual(res, RTCM3_PROTOCOL)
         res = protocol(b"aPiLeOfGarBage")
         self.assertEqual(res, 0)
 
     def testhextable(self):  # test hextable*( method)
-        EXPECTED_RESULT = "000: 2447 4e47 4c4c 2c35 3332 372e 3034 3331  | b'$GNGLL,5327.0431'                                                 |\n016: 392c 532c 3030 3231 342e 3431 3339 362c  | b'9,S,00214.41396,'                                                 |\n032: 452c 3232 3332 3332 2e30 302c 412c 412a  | b'E,223232.00,A,A*'                                                 |\n048: 3638 0d0a                                | b'68\\r\\n'                                                           |\n"
+        EXPECTED_RESULT = "000: 2447 4e47 4c4c 2c35 3332 372e 3034 3331  | b'$GNGLL,5327.0431' |\n016: 392c 532c 3030 3231 342e 3431 3339 362c  | b'9,S,00214.41396,' |\n032: 452c 3232 3332 3332 2e30 302c 412c 412a  | b'E,223232.00,A,A*' |\n048: 3638 0d0a                                | b'68\\r\\n' |\n"
         res = hextable(b"$GNGLL,5327.04319,S,00214.41396,E,223232.00,A,A*68\r\n", 8)
         self.assertEqual(res, EXPECTED_RESULT)
 
@@ -391,16 +392,44 @@ class StaticTest(unittest.TestCase):
         self.assertEqual(res, EXPECTED_RESULT)
 
     def testval2twoscomp(self):
-        res = val2twoscomp(10, "U24")
+        res = val2twoscomp(10, 24)
         self.assertEqual(res, 0b0000000000000000000001010)
-        res = val2twoscomp(-10, "U24")
+        res = val2twoscomp(-10, 24)
         self.assertEqual(res, 0b111111111111111111110110)
+        res = val2twoscomp(5)
+        self.assertEqual(res, 5)
+        res = val2twoscomp(-5)
+        self.assertEqual(res, 0b11111011)
+        res = val2twoscomp(-128,8)
+        self.assertEqual(res, 0b10000000)
+        res = val2twoscomp(-1, 16)
+        self.assertEqual(res, 0xFFFF)
+        res = val2twoscomp(-1, 32)
+        self.assertEqual(res, 4294967295)
+        with self.assertRaisesRegex(ValueError, "bits must be at least 1"):
+            res = val2twoscomp(-1, 0)
+        with self.assertRaisesRegex(ValueError, re.escape("2342345254 doesn't fit in 8 bits (range -128 to 127)")):
+            res = val2twoscomp(2342345254, 8)
 
     def testval2signmag(self):
-        res = val2signmag(10, "U24")
-        self.assertEqual(res, 0b0000000000000000000001010)
-        res = val2signmag(-10, "U24")
-        self.assertEqual(res, 0b1000000000000000000001010)
+        res = val2signmag(10, 24)
+        self.assertEqual(res, 0b000000000000000000001010)
+        res = val2signmag(-10, 24)
+        self.assertEqual(res, 0b100000000000000000001010)
+        res = val2signmag(5)
+        self.assertEqual(res, 0b00000101)
+        res = val2signmag(-5)
+        self.assertEqual(res, 0b10000101)
+        res = val2signmag(0)
+        self.assertEqual(res, 0b00000000)
+        res = val2signmag(-127)
+        self.assertEqual(res, 0b11111111)
+        res = val2signmag(-1, 16)  
+        self.assertEqual(res, 0b1000000000000001)
+        with self.assertRaisesRegex(ValueError, re.escape("bits must be at least 2 (one sign bit, one magnitude bit)")):
+            res = val2signmag(5,1)
+        with self.assertRaisesRegex(ValueError, re.escape("-128 doesn't fit in 8 bits (range -127 to 127")):
+            res = val2signmag(-128) 
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ Created on 15 Dec 2020
 
 import struct
 from datetime import datetime, time, timedelta
+from itertools import accumulate
 from math import cos, pi, sin, trunc
 from typing import Any
 
@@ -20,19 +21,45 @@ import pyubx2.exceptions as ube
 import pyubx2.ubxtypes_configdb as ubcdb
 import pyubx2.ubxtypes_core as ubt
 from pyubx2.ubxtypes_core import (
-    ATTTYPE,
+    _ATTTYPE,
+    _INT,
+    CH,
     NMEA_PROTOCOL,
     POLL,
     RTCM3_PROTOCOL,
     SET,
     UBX_HDR,
     UBX_PROTOCOL,
+    A,
+    C,
+    I,
+    R,
+    U,
+    X,
 )
 from pyubx2.ubxtypes_decodes import FIXTYPE, GNSSLIST, SIGID
 
 EPOCH0 = datetime(1980, 1, 6)  # EPOCH start date
 LEAPOFFSET = 18  # leap year offset in seconds, valid as from 1/1/2017
 SIW = 604800  # seconds in week = 3600*24*7
+
+_ESC = tuple(f"\\x{b:02x}" for b in range(256))  # map of escaped chars
+_UBX_CONFIG_DATABASE_INVERSE: dict = {}  # reverse dict of CFG database keys
+_UNDOC_CFGDBKEY_CACHE: dict = {}  # dict of undocumented CFG database keys
+_DOP_RATINGS = (
+    (1, "Ideal"),
+    (2, "Excellent"),
+    (5, "Good"),
+    (10, "Moderate"),
+    (20, "Fair"),
+)
+
+# create inverse dictionary of configuration database items
+# to speed up reverse lookups (100x faster)
+_name = _kid = _typ = None
+for _name, (_kid, _typ) in ubcdb.UBX_CONFIG_DATABASE.items():
+    _UBX_CONFIG_DATABASE_INVERSE.setdefault(_kid, (_name, _typ))
+del _name, _kid, _typ
 
 
 def att2idx(att: str) -> object:
@@ -100,7 +127,7 @@ def atttyp(att: str) -> str:
     return att[0:1]
 
 
-def bytes2val(valb: bytes, att: str) -> Any:
+def bytes2val(valb: bytes, typ: str, siz: int) -> Any:
     """
     Convert bytes to value for given UBX attribute type.
 
@@ -112,20 +139,20 @@ def bytes2val(valb: bytes, att: str) -> Any:
 
     """
 
-    if att == ubt.CH:  # single variable-length string (e.g. INF-NOTICE)
+    if typ == CH:  # single variable-length string (e.g. INF-NOTICE)
         val = valb.decode("utf-8", "backslashreplace")
-    elif atttyp(att) in ("X", "C"):
+    elif typ in (C, X):
         val = valb
-    elif atttyp(att) in ("E", "I", "L", "U"):  # integer
-        val = int.from_bytes(valb, byteorder="little", signed=atttyp(att) == "I")
-    elif atttyp(att) == "R":  # floating point
-        val = struct.unpack("<f" if attsiz(att) == 4 else "<d", valb)[0]
-    elif atttyp(att) == "A":  # array of unsigned integers
+    elif typ in _INT:  # integer
+        val = int.from_bytes(valb, byteorder="little", signed=typ == I)
+    elif typ == R:  # floating point
+        val = struct.unpack("<f" if siz == 4 else "<d", valb)[0]
+    elif typ == A:  # array of unsigned integers
         val = []
-        for i in range(attsiz(att)):
+        for i in range(siz):
             val.append(valb[i])
     else:
-        raise ube.UBXTypeError(f"Unknown attribute type {att}")
+        raise ube.UBXTypeError(f"Unknown attribute type {typ}")
     return val
 
 
@@ -139,16 +166,10 @@ def calc_checksum(content: bytes) -> bytes:
 
     """
 
-    check_a = 0
-    check_b = 0
-
-    for char in content:
-        check_a += char
-        check_a &= 0xFF
-        check_b += check_a
-        check_b &= 0xFF
-
-    return bytes((check_a, check_b))
+    # Fletcher-8 computed at C speed. check_b is the sum of the running
+    # check_a values; since reduction mod 256 distributes over addition,
+    # reducing once at the end is identical to reducing at every step.
+    return bytes((sum(content) & 0xFF, sum(accumulate(content)) & 0xFF))
 
 
 def cel2cart(elevation: float, azimuth: float) -> tuple:
@@ -174,25 +195,29 @@ def cfgkey2name(keyid: int) -> tuple:
     Return key name and data type for given
     configuration database hexadecimal key.
 
+    Uses reverse dictionary for efficiency.
+
     :param int keyID: config key as integer e.g. 0x20930001
     :return: tuple of (keyname, type)
     :rtype: tuple: (str, str)
     :raises: UBXMessageError
-
     """
 
     try:
-        val = None
-        for key, val in ubcdb.UBX_CONFIG_DATABASE.items():
-            kid, typ = val
-            if keyid == kid:
-                return (key, typ)
-
-        # undocumented configuration database key
-        # type is derived from keyID
-        key = f"CFG_{hex(keyid)}"
-        typ = f"X{ubcdb.UBX_CONFIG_STORSIZE[int(hex(keyid)[2:3])]:03d}"
-        return (key, typ)
+        res = _UBX_CONFIG_DATABASE_INVERSE.get(keyid)
+        if res is not None:
+            return res
+        res = _UNDOC_CFGDBKEY_CACHE.get(keyid)
+        if res is None:
+            # undocumented configuration database key
+            # type is derived from keyID
+            res = (
+                f"CFG_{hex(keyid)}",
+                f"X{ubcdb.UBX_CONFIG_STORSIZE[int(hex(keyid)[2:3])]:03d}",
+            )
+            _UNDOC_CFGDBKEY_CACHE[keyid] = res
+            return res
+        return res
 
     except KeyError as err:
         raise ube.UBXMessageError(
@@ -226,29 +251,19 @@ def cfgname2key(name: str) -> tuple:
 
 def dop2str(dop: float) -> str:
     """
-    Convert Dilution of Precision float to descriptive string.
+    Convert Dilution of Precision value to a descriptive string.
 
-    :param float dop: dilution of precision as float
-    :return: dilution of precision as string
+    :param float dop: dilution of precision
+    :return: description, or "N/A" if dop is 0
     :rtype: str
-
     """
 
-    if dop == 0:
-        dops = "N/A"
-    elif dop <= 1:
-        dops = "Ideal"
-    elif dop <= 2:
-        dops = "Excellent"
-    elif dop <= 5:
-        dops = "Good"
-    elif dop <= 10:
-        dops = "Moderate"
-    elif dop <= 20:
-        dops = "Fair"
-    else:
-        dops = "Poor"
-    return dops
+    if not dop > 0:
+        return "N/A"
+    for limit, rating in _DOP_RATINGS:
+        if dop <= limit:
+            return rating
+    return "Poor"
 
 
 def escapeall(val: bytes) -> str:
@@ -260,7 +275,7 @@ def escapeall(val: bytes) -> str:
     :rtype: str
     """
 
-    return "b'{}'".format("".join(f"\\x{b:02x}" for b in val))
+    return "b'" + "".join(map(_ESC.__getitem__, val)) + "'"
 
 
 def get_bits(bitfield: bytes, bitmask: int) -> int:
@@ -275,14 +290,13 @@ def get_bits(bitfield: bytes, bitmask: int) -> int:
     :param int bitmask: bitmask as integer (= Σ(2**n), where n is the number of the bit)
     :return: value of masked bit(s)
     :rtype: int
+    raises: ValueError
     """
 
-    i = 0
-    val = int(bitfield.hex(), 16)
-    while bitmask & 1 == 0:
-        bitmask = bitmask >> 1
-        i += 1
-    return val >> i & bitmask
+    if bitmask == 0:
+        raise ValueError("bitmask must be non-zero")
+    shift = (bitmask & -bitmask).bit_length() - 1  # index of lowest set bit
+    return (int.from_bytes(bitfield, "big") >> shift) & (bitmask >> shift)
 
 
 def getinputmode(data: bytes) -> int:
@@ -347,28 +361,26 @@ def gpsfix2str(fix: int) -> str:
 
 def hextable(raw: bytes, cols: int = 8) -> str:
     """
-    Formats raw (binary) message in tabular hexadecimal format e.g.
+    Format binary data as a hex table, e.g.
 
-    000: 2447 4e47 5341 2c41 2c33 2c33 342c 3233 | b'$GNGSA,A,3,34,23' |
+    000: 2447 4e47 5341 2c41 2c33 2c33 342c 3233  | b'$GNGSA,A,3,34,23' |
 
     :param bytes raw: raw (binary) data
-    :param int cols: number of columns in hex table (8)
-    :return: table of hex data
+    :param int cols: number of 2-byte columns per row (default 8)
+    :return: table of hex data, one newline-terminated line per row
     :rtype: str
     """
 
-    hextbl = ""
-    colw = cols * 4
-    rawh = raw.hex()
-    for i in range(0, len(rawh), colw):
-        rawl = rawh[i : i + colw].ljust(colw, " ")
-        hextbl += f"{int(i/2):03}: "
-        for col in range(0, colw, 4):
-            hextbl += f"{rawl[col : col + 4]} "
-        bfh = str(bytes.fromhex(rawl))
-        hextbl += f" | {bfh:<67} |\n"
+    row_bytes = cols * 2
+    hex_width = cols * 5  # 4 hex digits + 1 space per column
+    lines = []
 
-    return hextbl
+    for offset in range(0, len(raw), row_bytes):
+        chunk = raw[offset : offset + row_bytes]
+        hexed = chunk.hex(" ", -2)  # negative groups from the left
+        lines.append(f"{offset:03}: {hexed:<{hex_width}} | {chunk} |\n")
+
+    return "".join(lines)
 
 
 def isvalid_checksum(message: bytes) -> bool:
@@ -430,7 +442,7 @@ def msgclass2bytes(msgclass: int, msgid: int) -> tuple[bytes, bytes]:
 
     """
 
-    return (val2bytes(msgclass, ubt.U1), val2bytes(msgid, ubt.U1))
+    return (val2bytes(msgclass, U, 1), val2bytes(msgid, U, 1))
 
 
 def msgstr2bytes(msgclass: str, msgid: str) -> tuple[bytes, bytes]:
@@ -456,7 +468,7 @@ def msgstr2bytes(msgclass: str, msgid: str) -> tuple[bytes, bytes]:
         ) from err
 
 
-def nomval(att: str) -> object:
+def nomval(typ: str, siz: int) -> object:
     """
     Get nominal value for given UBX attribute type.
 
@@ -467,18 +479,18 @@ def nomval(att: str) -> object:
 
     """
 
-    if att == "CH":
+    if typ == "CH":
         val = ""
-    elif atttyp(att) in ("X", "C"):
-        val = b"\x00" * attsiz(att)
-    elif atttyp(att) == "R":
+    elif typ in (X, C):
+        val = b"\x00" * siz
+    elif typ == R:
         val = 0.0
-    elif atttyp(att) in ("E", "I", "L", "U"):
+    elif typ in _INT:
         val = 0
-    elif atttyp(att) == "A":  # array of unsigned integers
-        val = [0] * attsiz(att)
+    elif typ == A:  # array of unsigned integers
+        val = [0] * siz
     else:
-        raise ube.UBXTypeError(f"Unknown attribute type {att}")
+        raise ube.UBXTypeError(f"Unknown attribute type {typ}")
     return val
 
 
@@ -593,7 +605,7 @@ def utc2itow(utc: datetime, leaps: int = LEAPOFFSET) -> tuple:
     return wno, itow
 
 
-def val2bytes(val: Any, att: str) -> bytes:
+def val2bytes(val: Any, typ: str, siz: int) -> bytes:
     """
     Convert value to bytes for given UBX attribute type.
 
@@ -606,42 +618,54 @@ def val2bytes(val: Any, att: str) -> bytes:
     """
 
     valb = b""
+    typ = C if typ == CH else typ
     try:
-        if not isinstance(val, ATTTYPE[atttyp(att)]):
+        if not isinstance(val, _ATTTYPE[typ]):
             raise TypeError(
-                f"Attribute type {att} value {val} must be {ATTTYPE[atttyp(att)]}, not {type(val)}"
+                f"Attribute type {typ} value {val} must be {_ATTTYPE[typ]}, not {type(val)}"
             )
     except KeyError as err:
-        raise ube.UBXTypeError(f"Unknown attribute type {att}") from err
+        raise ube.UBXTypeError(f"Unknown attribute type {typ}") from err
 
-    if atttyp(att) == "X":  # byte
+    if typ == X:  # byte
         valb = val
-    elif atttyp(att) == "C":  # char
+    elif typ == C:  # char
         valb = val.encode("utf-8", "backslashreplace") if isinstance(val, str) else val
-    elif atttyp(att) in ("E", "I", "L", "U"):  # integer
-        valb = val.to_bytes(attsiz(att), byteorder="little", signed=atttyp(att) == "I")
-    elif atttyp(att) == "R":  # floating point
-        valb = struct.pack("<f" if attsiz(att) == 4 else "<d", float(val))
-    elif atttyp(att) == "A":  # array of unsigned integers
+    elif typ in _INT:  # integer
+        valb = val.to_bytes(siz, byteorder="little", signed=typ == I)
+    elif typ == R:  # floating point
+        valb = struct.pack("<f" if siz == 4 else "<d", float(val))
+    elif typ == A:  # array of unsigned integers
         valb = b""
-        for i in range(attsiz(att)):
+        for i in range(siz):
             valb += val[i].to_bytes(1, byteorder="little", signed=False)
     return valb
 
 
-def val2signmag(val: int, att: str) -> int:
+def val2signmag(val: int, bits: int = 8) -> int:
     """
     Convert signed integer to sign magnitude binary representation.
 
     High-order bit represents sign (0 +ve, 1 -ve).
 
     :param int val: value
-    :param str att: attribute type e.g. "U024"
+    :param int bits: attribute size
     :return: sign magnitude representation of value
     :rtype: int
+    :raises: ValueError
     """
 
-    return (abs(val) & pow(2, attsiz(att)) - 1) | ((1 if val < 0 else 0) << attsiz(att))
+    if bits < 2:
+        raise ValueError("bits must be at least 2 (one sign bit, one magnitude bit)")
+
+    max_mag = (1 << (bits - 1)) - 1
+    if abs(val) > max_mag:
+        raise ValueError(
+            f"{val} doesn't fit in {bits} bits (range {-max_mag} to {max_mag})"
+        )
+
+    sign_bit = 1 << (bits - 1)
+    return abs(val) | (sign_bit if val < 0 else 0)
 
 
 def val2sphp(val: float, scale: float = 1e-7) -> tuple:
@@ -664,14 +688,25 @@ def val2sphp(val: float, scale: float = 1e-7) -> tuple:
     return val_sp, val_hp
 
 
-def val2twoscomp(val: int, att: str) -> int:
+def val2twoscomp(val: int, bits: int = 8) -> int:
     """
     Convert signed integer to two's complement binary representation.
 
     :param int val: value
-    :param str att: attribute type e.g. "U024"
+    :param int bits: attribute size
     :return: two's complement representation of value
     :rtype: int
+    :raises: ValueError
     """
 
-    return val & pow(2, attsiz(att)) - 1
+    if bits < 1:
+        raise ValueError("bits must be at least 1")
+
+    min_val = -(1 << (bits - 1))
+    max_val = (1 << (bits - 1)) - 1
+    if not min_val <= val <= max_val:
+        raise ValueError(
+            f"{val} doesn't fit in {bits} bits (range {min_val} to {max_val})"
+        )
+
+    return val & ((1 << bits) - 1)
